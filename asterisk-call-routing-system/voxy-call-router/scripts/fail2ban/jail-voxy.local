@@ -1,0 +1,24 @@
+# Voxy Call Router fail2ban jails.
+# Installed to /etc/fail2ban/jail.d/voxy.local by scripts/install.sh.
+#
+# Asterisk logs to the host via the "asterisk" service's stdout, which Docker
+# writes to /var/lib/docker/containers/<id>/<id>-json.log by default. To make
+# this jail work reliably, configure Asterisk's logger.conf to also write to
+# a plain file (e.g. /var/log/asterisk/security.log via the "security"
+# channel) mounted from the host, then point logpath at that file. See
+# docs/SECURITY.md for the exact logger.conf snippet and volume mount.
+
+[asterisk-auth]
+enabled = true
+filter = asterisk-auth
+logpath = /var/log/asterisk/security.log
+maxretry = 5
+findtime = 300
+bantime = 3600
+action = ufw
+
+[sshd]
+enabled = true
+maxretry = 5
+findtime = 600
+bantime = 3600

@@ -1,0 +1,47 @@
+# Voxy Call Router - Caddy reverse proxy
+#
+# Terminates TLS (automatic Let's Encrypt certs via {$DOMAIN}) and exposes
+# ONLY the admin/management surface and n8n publicly. The real-time call
+# routing endpoint (/api/v1/route) and the database are never reachable from
+# the internet - Asterisk talks to the router over the loopback-published
+# port instead (see docker-compose.yml).
+
+{$DOMAIN} {
+	encode gzip
+
+	# ---- Router admin/management API ----
+	# Reachable at https://{$DOMAIN}/admin/api/v1/rules etc.
+	# Protected by TWO layers: Caddy basic auth here, AND the router's own
+	# X-API-Key requirement (ADMIN_API_KEY) on every request.
+	handle /admin/* {
+		basicauth {
+			{$CADDY_ADMIN_USER} {$CADDY_ADMIN_PASSWORD_HASH}
+		}
+		uri strip_prefix /admin
+		reverse_proxy router:8000 {
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# Explicitly block the real-time routing decision endpoint from ever
+	# being reachable publicly, even if someone forgets to strip /admin.
+	handle /api/v1/route {
+		respond "not found" 404
+	}
+
+	# ---- n8n admin UI/webhooks ----
+	handle /n8n/* {
+		reverse_proxy n8n:5678 {
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	handle / {
+		respond "Voxy Call Router" 200
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

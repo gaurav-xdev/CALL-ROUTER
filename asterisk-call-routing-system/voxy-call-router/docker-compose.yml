@@ -1,0 +1,147 @@
+name: voxy-call-router
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  n8n_data:
+  caddy_data:
+  caddy_config:
+  asterisk_recordings:
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - backend
+    # No ports published to the host on purpose - only reachable inside the
+    # docker network by the router service.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  router:
+    build:
+      context: ./router
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      ADMIN_API_KEY: ${ADMIN_API_KEY}
+      ROUTER_API_KEY: ${ROUTER_API_KEY}
+      DEFAULT_DESTINATION: ${DEFAULT_DESTINATION}
+      DEFAULT_FALLBACK_DESTINATION: ${DEFAULT_FALLBACK_DESTINATION}
+      CIRCUIT_FAILURE_THRESHOLD: ${CIRCUIT_FAILURE_THRESHOLD}
+      CIRCUIT_OPEN_SECONDS: ${CIRCUIT_OPEN_SECONDS}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE}
+      LOG_LEVEL: ${LOG_LEVEL}
+      TZ: ${TZ}
+    networks:
+      - backend
+    ports:
+      # Bound to loopback only so the host-networked Asterisk container (and
+      # nothing from the public internet) can reach it. Caddy/n8n reach it
+      # via the internal docker network name "router" instead.
+      - "127.0.0.1:8127:8000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status==200 else sys.exit(1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  asterisk:
+    build:
+      context: ./asterisk
+    restart: unless-stopped
+    # Host networking is used deliberately: Asterisk needs direct access to a
+    # wide RTP UDP port range and correct NAT/SDP behaviour on a single VPS.
+    # This avoids Docker bridge NAT rewriting SIP/SDP bodies incorrectly.
+    network_mode: host
+    depends_on:
+      - router
+    environment:
+      ROUTER_API_URL: ${ROUTER_ASTERISK_URL}
+      ROUTER_API_KEY: ${ROUTER_API_KEY}
+      ROUTER_TIMEOUT_SECONDS: ${ROUTER_TIMEOUT_SECONDS}
+      DEFAULT_DESTINATION: ${DEFAULT_DESTINATION}
+      DEFAULT_FALLBACK_DESTINATION: ${DEFAULT_FALLBACK_DESTINATION}
+      SIP_PROVIDER_HOST: ${SIP_PROVIDER_HOST}
+      SIP_PROVIDER_PORT: ${SIP_PROVIDER_PORT}
+      SIP_PROVIDER_TRANSPORT: ${SIP_PROVIDER_TRANSPORT}
+      SIP_PROVIDER_USERNAME: ${SIP_PROVIDER_USERNAME}
+      SIP_PROVIDER_PASSWORD: ${SIP_PROVIDER_PASSWORD}
+      SIP_PROVIDER_DID: ${SIP_PROVIDER_DID}
+      SIP_PROVIDER_TRUSTED_IPS: ${SIP_PROVIDER_TRUSTED_IPS}
+      TEST_EXTENSION: ${TEST_EXTENSION}
+      TEST_EXTENSION_PASSWORD: ${TEST_EXTENSION_PASSWORD}
+      EXTERNAL_SIP_IP: ${EXTERNAL_SIP_IP}
+      LOCAL_NETWORK_CIDR: ${LOCAL_NETWORK_CIDR}
+      TZ: ${TZ}
+    volumes:
+      - asterisk_recordings:/var/spool/asterisk/recording
+      # Plain-text log directory on the host so Fail2ban (running on the
+      # host, not in a container) can tail asterisk/security.log directly.
+      - ./logs/asterisk:/var/log/asterisk
+    healthcheck:
+      test: ["CMD", "asterisk", "-rx", "core show uptime"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - router
+      - n8n
+    networks:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+      CADDY_ADMIN_USER: ${CADDY_ADMIN_USER}
+      CADDY_ADMIN_PASSWORD_HASH: ${CADDY_ADMIN_PASSWORD_HASH}
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  n8n:
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    networks:
+      - backend
+    # No host port published - only reachable through Caddy at /n8n/*
+    environment:
+      N8N_BASIC_AUTH_ACTIVE: "true"
+      N8N_BASIC_AUTH_USER: ${N8N_BASIC_AUTH_USER}
+      N8N_BASIC_AUTH_PASSWORD: ${N8N_BASIC_AUTH_PASSWORD}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      N8N_PATH: /n8n/
+      N8N_EDITOR_BASE_URL: https://${DOMAIN}/n8n/
+      WEBHOOK_URL: https://${DOMAIN}/n8n/
+      GENERIC_TIMEZONE: ${TZ}
+      N8N_PROTOCOL: https
+      N8N_ALERT_WEBHOOK_URL: ${N8N_ALERT_WEBHOOK_URL}
+      ROUTER_INTERNAL_URL: ${ROUTER_INTERNAL_URL}
+      ADMIN_API_KEY: ${ADMIN_API_KEY}
+    volumes:
+      - n8n_data:/home/node/.n8n

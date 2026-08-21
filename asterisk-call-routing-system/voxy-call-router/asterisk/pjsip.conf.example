@@ -1,0 +1,164 @@
+; ============================================================================
+; Voxy Call Router - PJSIP configuration TEMPLATE
+;
+; This file is rendered by asterisk/entrypoint.sh at container start,
+; substituting __PLACEHOLDER__ tokens with values from your .env file.
+; Edit .env, NOT the rendered /etc/asterisk/pjsip.conf inside the container.
+;
+; All values below are illustrative examples. Replace with values from your
+; real SIP trunk provider - see docs/PROVIDER_SETUP.md.
+; ============================================================================
+
+[global]
+type=global
+; Historically required for some SIP INFO based DTMF interop; harmless default.
+user_agent=VoxyCallRouter/1.0
+
+; ----------------------------------------------------------------------------
+; Transports
+; ----------------------------------------------------------------------------
+[transport-udp]
+type=transport
+protocol=udp
+bind=0.0.0.0:5060
+; Tell Asterisk what its public IP is so SDP/Via headers are correct even
+; though it is running inside Docker. Required for one-way-audio prevention.
+external_media_address=__EXTERNAL_SIP_IP__
+external_signaling_address=__EXTERNAL_SIP_IP__
+local_net=__LOCAL_NETWORK_CIDR__
+
+; TCP transport (some providers require TCP for larger INVITEs with many headers)
+[transport-tcp]
+type=transport
+protocol=tcp
+bind=0.0.0.0:5060
+external_media_address=__EXTERNAL_SIP_IP__
+external_signaling_address=__EXTERNAL_SIP_IP__
+local_net=__LOCAL_NETWORK_CIDR__
+
+; TLS transport - only enable once you have a real certificate for SIP TLS.
+; Uncomment and point cert_file/priv_key_file at real files (e.g. from
+; Let's Encrypt) if your provider supports SIP over TLS.
+;[transport-tls]
+;type=transport
+;protocol=tls
+;bind=0.0.0.0:5061
+;cert_file=/etc/asterisk/keys/asterisk.pem
+;priv_key_file=/etc/asterisk/keys/asterisk.key
+;external_media_address=__EXTERNAL_SIP_IP__
+;external_signaling_address=__EXTERNAL_SIP_IP__
+;local_net=__LOCAL_NETWORK_CIDR__
+;method=tlsv1_2
+
+; ============================================================================
+; INBOUND TRUNK: your SIP/PSTN provider
+; ============================================================================
+; Two common provider auth models are shown. Use ONLY the one your provider
+; actually documents - do not guess.
+;
+; MODEL A: IP-based authentication (provider whitelists your VPS IP and sends
+;          calls from a small set of known signaling IPs; no SIP credentials
+;          on inbound). This is common for wholesale/carrier trunks.
+; MODEL B: Username/password SIP registration (common for retail SIP trunk
+;          products such as many Twilio/Telnyx/Flowroute style trunks).
+;
+; --- MODEL A: IP-authenticated inbound trunk -------------------------------
+[provider-identify]
+type=identify
+endpoint=provider-in
+match=__SIP_PROVIDER_TRUSTED_IPS__
+
+[provider-in]
+type=endpoint
+context=from-provider
+disallow=all
+allow=ulaw
+allow=alaw
+allow=g722
+direct_media=no
+rewrite_contact=no
+rtp_symmetric=yes
+force_rport=yes
+ice_support=no
+send_pai=yes
+trust_id_inbound=yes
+; No inbound auth for IP-authenticated trunks; the [identify] section above
+; restricts inbound INVITEs to only the provider's published SIP IPs.
+
+[provider-in-aor]
+type=aor
+contact=sip:__SIP_PROVIDER_HOST__:__SIP_PROVIDER_PORT__
+
+; --- MODEL B: registration-based outbound/inbound trunk ---------------------
+; If your provider requires Asterisk to REGISTER, uncomment this block and
+; the [provider-in] endpoint above should reference outbound_auth too.
+;[provider-auth]
+;type=auth
+;auth_type=userpass
+;username=__SIP_PROVIDER_USERNAME__
+;password=__SIP_PROVIDER_PASSWORD__
+;
+;[provider-registration]
+;type=registration
+;outbound_auth=provider-auth
+;server_uri=sip:__SIP_PROVIDER_HOST__:__SIP_PROVIDER_PORT__
+;client_uri=sip:__SIP_PROVIDER_USERNAME__@__SIP_PROVIDER_HOST__:__SIP_PROVIDER_PORT__
+;retry_interval=60
+;transport=transport-__SIP_PROVIDER_TRANSPORT__
+
+; ============================================================================
+; OUTBOUND ENDPOINT: used when a routing rule dials back out through the same
+; trunk (e.g. call-forwarding to an external mobile number via the provider).
+; ============================================================================
+[provider-out]
+type=endpoint
+context=from-internal
+disallow=all
+allow=ulaw
+allow=alaw
+allow=g722
+outbound_auth=provider-auth
+aors=provider-out-aor
+direct_media=no
+rewrite_contact=yes
+rtp_symmetric=yes
+force_rport=yes
+from_user=__SIP_PROVIDER_USERNAME__
+; Preserve the ORIGINAL caller identity on the outbound leg wherever the
+; provider allows it. Do not hardcode a different number here.
+trust_id_outbound=yes
+
+[provider-out-aor]
+type=aor
+contact=sip:__SIP_PROVIDER_HOST__:__SIP_PROVIDER_PORT__
+
+; ============================================================================
+; LOCAL TEST EXTENSION - used for the SIP test procedure with a real softphone
+; (Zoiper, Linphone, MicroSIP, etc.) registered from your own device.
+; docs/TROUBLESHOOTING.md walks through registering and testing with this.
+; ============================================================================
+[__TEST_EXTENSION__]
+type=endpoint
+context=from-internal
+disallow=all
+allow=ulaw
+allow=alaw
+allow=g722
+auth=__TEST_EXTENSION__-auth
+aors=__TEST_EXTENSION__-aor
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+
+[__TEST_EXTENSION__-auth]
+type=auth
+auth_type=userpass
+username=__TEST_EXTENSION__
+password=__TEST_EXTENSION_PASSWORD__
+
+[__TEST_EXTENSION__-aor]
+type=aor
+max_contacts=1
+remove_existing=yes
+qualify_frequency=30

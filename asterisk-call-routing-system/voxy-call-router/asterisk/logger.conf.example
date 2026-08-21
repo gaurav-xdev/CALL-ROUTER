@@ -1,0 +1,14 @@
+; ============================================================================
+; Voxy Call Router - Asterisk logging
+; Adds a dedicated "security" channel file so Fail2ban can tail a plain text
+; log on the host (Docker's default JSON container log driver is awkward for
+; Fail2ban to parse directly). Copy to /etc/asterisk/logger.conf.
+; ============================================================================
+[general]
+dateformat=%F %T
+
+[logfiles]
+console => notice,warning,error
+messages => notice,warning,error
+security => security
+full => notice,warning,error,debug,verbose

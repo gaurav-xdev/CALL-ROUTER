@@ -1,0 +1,19 @@
+; ============================================================================
+; Voxy Call Router - built-in Asterisk HTTP server
+;
+; DISABLED BY DEFAULT. Only enable this if you have a specific, well-scoped
+; reason to use ARI/AMI-over-HTTP or WebRTC signaling - none of which this
+; project requires for basic inbound call routing.
+;
+; If you do enable it:
+;   * bind it to 127.0.0.1 only (never 0.0.0.0) and reach it through an SSH
+;     tunnel or a reverse proxy that adds authentication + TLS.
+;   * never expose port 8088/8089 directly to the internet.
+;   * set a strong ARI/AMI username+password and restrict by ACL as well.
+; ============================================================================
+[general]
+enabled=no
+bindaddr=127.0.0.1
+bindport=8088
+; tlsenable=no
+prefix=asterisk

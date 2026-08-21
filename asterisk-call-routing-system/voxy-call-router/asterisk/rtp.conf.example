@@ -1,0 +1,23 @@
+; ============================================================================
+; Voxy Call Router - RTP configuration
+; This range MUST match:
+;   1. The EXPOSE line in asterisk/Dockerfile
+;   2. The UFW rule opened in scripts/install.sh / docs/SECURITY.md
+; A smaller range (e.g. 10000-10200) is fine for a low-concurrency single
+; trunk deployment and reduces the firewall surface; widen it if you expect
+; many simultaneous calls (~2 ports per call leg).
+; ============================================================================
+[general]
+rtpstart=10000
+rtpend=20000
+
+; Disable ICE - not needed for a classic provider trunk / softphone setup and
+; keeps STUN/TURN out of scope for this MVP.
+icesupport=no
+
+; Send RTCP for call quality stats (used by `rtp show stats` at the CLI).
+rtcpinterval=5000
+
+; Keep symmetric RTP handling to the endpoint config (rtp_symmetric=yes) which
+; is the modern, correct place to configure it under PJSIP.
+strictrtp=yes
